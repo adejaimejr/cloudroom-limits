@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Without a usable Access code (none, or refused by the server), the usage popover lists one "cloudroom limits" card that says to configure the plugin. It goes away once the list is loaded. No network is used for it.
+
 ## 0.1.1
 
 - Listing providers no longer uses the network: a background refresh (at start, every 5 minutes, when the Access code changes) fills an in-memory list.

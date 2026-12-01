@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-cloudroom-limits",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "description": "Shows how much of the owner's shared Claude, Codex and Cursor limits you have used, inside the Cloudroom usage popover.",
   "license": "MIT",

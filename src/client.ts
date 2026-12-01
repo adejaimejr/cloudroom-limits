@@ -21,6 +21,8 @@ type Loaded =
 const FRESH_MS = 20_000; // The three resources of one card refresh share one request.
 const MIN_GAP_MS = 5_000; // A manual refresh still does not ask more often than this.
 const MAX_BYTES = 64 * 1024;
+/** Listed while there is no usable Access code: its card says to configure the plugin. It disappears once the inventory is loaded. */
+export const SETUP: Resource = { id: "setup", providerId: "claude-code" };
 
 export function createClient(options: ClientOptions) {
   const doFetch: Fetch = options.fetch ?? ((url, init) => fetch(url, init));
@@ -30,6 +32,7 @@ export function createClient(options: ClientOptions) {
   let generation = 0;
   let last: { body: RouteBody; at: number } | null = null;
   let inventory: Resource[] = [];
+  let refused = false; // The server said 401 to the current code.
   let inflight: Promise<Loaded> | null = null;
   const observed = new Map<string, number>();
 
@@ -81,9 +84,11 @@ export function createClient(options: ClientOptions) {
         if (result.kind === "ok") {
           last = { body: result.body, at: now() };
           inventory = resourcesOf(result.body);
+          refused = false;
         } else if (result.kind === "unauthenticated") {
           last = null; // A refused or missing code: the old list is not trusted any more.
           inventory = [];
+          refused = true;
         }
         return result;
       })
@@ -95,9 +100,13 @@ export function createClient(options: ClientOptions) {
   }
 
   return {
-    /** Memory only: never touches the network. Empty until the first background refresh has finished. */
+    /**
+     * Memory only: never touches the network (reading the local setting is not network).
+     * Empty until the first background refresh has finished; the setup placeholder while there is no usable code.
+     */
     async listResources(): Promise<Resource[]> {
-      return [...inventory];
+      if (inventory.length > 0) return [...inventory];
+      return refused || !parseAccessCode(await options.getCode()).ok ? [SETUP] : [];
     },
     /** Background refresh of the inventory (and of the shared answer). Never throws. */
     async refreshInventory(): Promise<void> {
@@ -108,11 +117,13 @@ export function createClient(options: ClientOptions) {
       generation += 1;
       last = null;
       inventory = [];
+      refused = false;
       inflight = null;
       observed.clear();
     },
     /** Usage of exactly one resource. A resource the route no longer lists fails (the app relists). */
     async getResource(resourceId: string, refresh: boolean): Promise<Measurement> {
+      if (resourceId === SETUP.id) return unauthenticated(null);
       const route = Object.keys(PROVIDERS).find((name) => PROVIDERS[name]!.resourceId === resourceId);
       if (!route) throw new Error("Unknown resource");
       const result = await load(refresh);

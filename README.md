@@ -47,7 +47,7 @@ This removes the plugin and its stored Access code.
 
 The plugin registers a `provider-usage.v1` source.
 
-- **Listing never uses the network.** The list of providers (only provider ids, nothing secret) is kept in memory and filled by a background refresh that the plugin starts itself: when it loads, every 5 minutes, and when the Access code changes. Until the first refresh ends, the list is empty.
+- **Listing never uses the network.** The list of providers (only provider ids, nothing secret) is kept in memory and filled by a background refresh that the plugin starts itself: when it loads, every 5 minutes, and when the Access code changes. Until the first refresh ends, the list is empty. With no usable Access code (none, or refused), it holds one setup card that asks you to configure the plugin; it goes away when the list loads.
 - **One request serves one update.** A read asks the server once and shares the answer between Claude, Codex and Cursor for 20 seconds. The route does **not** call any provider: it reads the local usage database of the owner's own server. So one request for all providers is not a collection of other resources, and it is cheaper than one request per provider.
 - **Changing or removing the Access code** drops everything kept in memory (list and readings) at once. The plugin does not keep the old code to compare.
 - Timeout 8 seconds, no redirects, nothing written to disk, only `fetch`: nothing depends on the operating system.

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createClient } from "../src/client.ts";
+import { SETUP, createClient } from "../src/client.ts";
 import { CODE, KEY, NOW, json, normal, ownerExhausted } from "./fixtures.ts";
 
 type Call = { url: string; init: RequestInit };
@@ -45,7 +45,8 @@ test("without a code: unauthenticated, and the network is not touched", async ()
     const { client, calls } = setup([json(200, normal)], code);
     assert.equal((await client.getResource("claude-code", true)).usage.status, "unauthenticated");
     await client.refreshInventory();
-    assert.deepEqual(await client.listResources(), []);
+    assert.deepEqual(await client.listResources(), [SETUP]);
+    assert.equal((await client.getResource("setup", true)).usage.status, "unauthenticated");
     assert.equal(calls.length, 0);
   }
 });
@@ -119,7 +120,20 @@ test("a failed refresh keeps the inventory; a 401 empties it", async () => {
   assert.equal((await client.listResources()).length, 2);
   tick(60_000);
   await client.refreshInventory();
+  assert.deepEqual(await client.listResources(), [SETUP]); // Refused code: only the setup card.
+});
+test("with a valid code the setup card is not there before the first refresh, and goes away after it", async () => {
+  const { client, calls } = setup([json(200, normal)]);
   assert.deepEqual(await client.listResources(), []);
+  await client.refreshInventory();
+  assert.deepEqual((await client.listResources()).map((r) => r.id), ["claude-code", "codex"]);
+  assert.equal(calls.length, 1);
+});
+test("the setup card answers unauthenticated without the network, also with a valid code", async () => {
+  const { client, calls } = setup([json(200, normal)]);
+  const m = await client.getResource("setup", false);
+  assert.ok(m.usage.status === "unauthenticated" && m.observedAt === null);
+  assert.equal(calls.length, 0);
 });
 test("reset drops inventory and measurements at once, and an answer still on its way is thrown away", async () => {
   let release!: (r: Response) => void;
@@ -133,7 +147,7 @@ test("reset drops inventory and measurements at once, and an answer still on its
   client.reset();
   release(json(200, normal));
   await slow;
-  assert.deepEqual(await client.listResources(), []);
+  assert.deepEqual(await client.listResources(), []); // A valid code, nothing learned yet.
 
   const { client: c2, calls, state } = setup([json(200, normal)]);
   await c2.refreshInventory();
@@ -141,7 +155,7 @@ test("reset drops inventory and measurements at once, and an answer still on its
   assert.equal(first.usage.status, "ok");
   state.code = undefined;
   c2.reset();
-  assert.deepEqual(await c2.listResources(), []);
+  assert.deepEqual(await c2.listResources(), [SETUP]); // Code removed: back to the setup card.
   const after = await c2.getResource("claude-code", false);
   assert.equal(after.usage.status, "unauthenticated");
   assert.equal(after.observedAt, null); // The old observedAt is forgotten with the code.

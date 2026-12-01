@@ -61,6 +61,21 @@ test("without a code: unauthenticated, no request", async () => {
   }
 });
 
+test("without a code the list is the setup card, and it asks to configure", async () => {
+  const net = stubFetch([json(200, normal)]);
+  try {
+    const { bb, harness } = createFakePluginHost({ pluginId: "cloudroom-limits", settings: {} });
+    await plugin(bb);
+    const list = (await harness.behavior.callRpc(LIST, {})) as { resources: Array<Record<string, unknown>> };
+    assert.deepEqual(list.resources.map((r) => [r.id, r.providerId, r.label]), [["setup", "claude-code", "cloudroom limits"]]);
+    const got = (await harness.behavior.callRpc(GET, { resourceId: "setup", refresh: false })) as { usage: { status: string } };
+    assert.equal(got.usage.status, "unauthenticated");
+    assert.equal(net.urls.length, 0);
+  } finally {
+    net.restore();
+  }
+});
+
 test("the settings form refuses a bad code", async () => {
   const { bb, harness } = createFakePluginHost({ pluginId: "cloudroom-limits", settings: {} });
   await plugin(bb);
@@ -78,10 +93,10 @@ test("changing or removing the Access code drops the memory at once and refreshe
     assert.equal(((await harness.behavior.callRpc(LIST, {})) as { resources: unknown[] }).resources.length, 2);
     await harness.behavior.setSettings({ accessCode: null });
     await settle();
-    assert.deepEqual(((await harness.behavior.callRpc(LIST, {})) as { resources: unknown[] }).resources, []);
     const got = (await harness.behavior.callRpc(GET, { resourceId: "claude-code", refresh: false })) as { observedAt: unknown; usage: { status: string } };
     assert.equal(got.usage.status, "unauthenticated");
     assert.equal(got.observedAt, null);
+    assert.deepEqual(((await harness.behavior.callRpc(LIST, {})) as { resources: Array<{ id: string }> }).resources.map((r) => r.id), ["setup"]);
     const before = net.urls.length;
     await harness.behavior.setSettings({ accessCode: CODE.replace("plane.example.test", "other.example.test") });
     await settle();

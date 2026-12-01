@@ -1,0 +1,45 @@
+{
+  "name": "bb-plugin-cloudroom-limits",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Shows how much of the owner's shared Claude, Codex and Cursor limits you have used, inside the Cloudroom usage popover.",
+  "license": "MIT",
+  "author": {
+    "name": "adejaimejr",
+    "url": "https://github.com/adejaimejr"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/adejaimejr/cloudroom-limits.git"
+  },
+  "engines": {
+    "bb": ">=0.0",
+    "bbPluginSdk": ">=0.4.90"
+  },
+  "bb": {
+    "name": "Cloudroom limits",
+    "description": "Your share of the owner's Claude, Codex and Cursor limits, in the usage popover.",
+    "branding": {
+      "icon": "./assets/icon.svg"
+    },
+    "server": "./server.ts"
+  },
+  "keywords": [
+    "bb-plugin"
+  ],
+  "scripts": {
+    "test": "node --test \"test/*.test.ts\"",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@get-bb/plugin-sdk": "^0.6.56",
+    "@types/node": "^22.0.0",
+    "better-sqlite3": "^13.2.0",
+    "cron-parser": "^5.10.7",
+    "hono": "^4.13.23",
+    "typescript": "^5.9.0"
+  }
+}

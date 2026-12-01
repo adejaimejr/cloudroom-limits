@@ -44,7 +44,8 @@ test("without a code: unauthenticated, and the network is not touched", async ()
   for (const code of [undefined, "", "garbage"]) {
     const { client, calls } = setup([json(200, normal)], code);
     assert.equal((await client.getResource("claude-code", true)).usage.status, "unauthenticated");
-    assert.deepEqual(await client.listResources(), [{ id: "claude-code", providerId: "claude-code" }]);
+    await client.refreshInventory();
+    assert.deepEqual(await client.listResources(), []);
     assert.equal(calls.length, 0);
   }
 });
@@ -86,26 +87,65 @@ test("the three resources of one refresh share one request; refresh respects a s
   await client.getResource("codex", false);
   assert.equal(calls.length, 3);
 });
-test("list: first time one request; after that from memory, and a vanished provider leaves the next list", async () => {
-  const gone = { ...normal, providers: [normal.providers[0]!] };
-  const { client, calls, tick } = setup([json(200, normal), json(200, gone)]);
+test("list never touches the network: empty until a refresh has run, then from memory", async () => {
+  const { client, calls, tick } = setup([json(200, normal)]);
+  assert.deepEqual(await client.listResources(), []);
+  assert.deepEqual(await client.listResources(), []);
+  assert.equal(calls.length, 0);
+  await client.refreshInventory();
+  assert.equal(calls.length, 1);
   assert.deepEqual((await client.listResources()).map((r) => r.id), ["claude-code", "codex"]);
+  tick(10 * 60_000);
   assert.deepEqual((await client.listResources()).map((r) => r.id), ["claude-code", "codex"]);
   assert.equal(calls.length, 1);
+});
+test("the refresh serves the next getResource of the same update (one request), and a vanished provider leaves the next list", async () => {
+  const gone = { ...normal, providers: [normal.providers[0]!] };
+  const { client, calls, tick } = setup([json(200, normal), json(200, gone)]);
+  await client.refreshInventory();
+  await client.getResource("claude-code", false);
+  assert.equal(calls.length, 1);
   tick(60_000);
-  await client.getResource("claude-code", false); // refreshes the answer
+  await client.refreshInventory();
   assert.deepEqual((await client.listResources()).map((r) => r.id), ["claude-code"]);
   await assert.rejects(client.getResource("codex", false), /no longer shared/);
   await assert.rejects(client.getResource("nope", false), /Unknown/);
 });
-test("list: a failed first look is not retried for a minute", async () => {
-  const { client, calls, tick } = setup([new TypeError("down")]);
-  assert.deepEqual((await client.listResources()).map((r) => r.id), ["claude-code"]);
-  await client.listResources();
+test("a failed refresh keeps the inventory; a 401 empties it", async () => {
+  const { client, tick } = setup([json(200, normal), new TypeError("down"), json(401, {})]);
+  await client.refreshInventory();
+  tick(60_000);
+  await client.refreshInventory();
+  assert.equal((await client.listResources()).length, 2);
+  tick(60_000);
+  await client.refreshInventory();
+  assert.deepEqual(await client.listResources(), []);
+});
+test("reset drops inventory and measurements at once, and an answer still on its way is thrown away", async () => {
+  let release!: (r: Response) => void;
+  const client = createClient({
+    getCode: async () => CODE,
+    now: () => NOW,
+    fetch: async () => new Promise<Response>((resolve) => (release = resolve)),
+  });
+  const slow = client.refreshInventory();
+  await new Promise((r) => setImmediate(r));
+  client.reset();
+  release(json(200, normal));
+  await slow;
+  assert.deepEqual(await client.listResources(), []);
+
+  const { client: c2, calls, state } = setup([json(200, normal)]);
+  await c2.refreshInventory();
+  const first = await c2.getResource("claude-code", false);
+  assert.equal(first.usage.status, "ok");
+  state.code = undefined;
+  c2.reset();
+  assert.deepEqual(await c2.listResources(), []);
+  const after = await c2.getResource("claude-code", false);
+  assert.equal(after.usage.status, "unauthenticated");
+  assert.equal(after.observedAt, null); // The old observedAt is forgotten with the code.
   assert.equal(calls.length, 1);
-  tick(61_000);
-  await client.listResources();
-  assert.equal(calls.length, 2);
 });
 test("a changed setting counts at once", async () => {
   const { client, state, calls } = setup([json(200, normal)], undefined);

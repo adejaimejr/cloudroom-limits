@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.1
+
+- Listing providers no longer uses the network: a background refresh (at start, every 5 minutes, when the Access code changes) fills an in-memory list.
+- Changing or removing the Access code drops the list and the readings at once.
+- Needs a server whose limits route marks the owner's used-up window itself (`owner_exhausted` and `owner_resets_at` per window); the window is no longer guessed from the time left.
+- Documented: the route calls no provider, so one request serving all providers is not a collection of other resources.
+
 ## 0.1.0
 
 - First release.

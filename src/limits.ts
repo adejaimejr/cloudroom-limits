@@ -28,8 +28,6 @@ export const PROVIDERS: Record<string, { resourceId: string; providerId: string 
   cursor: { resourceId: "cursor", providerId: "acp-cursor" },
 };
 const ORDER = ["claude", "codex", "cursor"];
-const FIVE_HOURS_MS = 5 * 3600_000;
-const MARGIN_MS = 60_000;
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -67,46 +65,36 @@ export function resourcesOf(body: RouteBody): Resource[] {
   }));
 }
 
-function plain(provider: string, w: RouteWindow): UsageWindow | null {
-  if (w.used_percent === null) return null; // Cursor with no reading: no bar, nothing invented.
-  const used = w.used_percent;
-  if (w.window === "5h") return { kind: "five-hour", id: "five-hour", label: "Five-hour", usedPercent: used, resetsAt: w.resets_at, model: null, cost: null };
-  if (w.window === "7d") return { kind: "weekly", id: "weekly", label: "Weekly", usedPercent: used, resetsAt: w.resets_at, model: null, cost: null };
-  if (w.window === "plan") return { kind: "custom", id: "plan", label: "Plan usage", usedPercent: used, resetsAt: w.resets_at, model: null, cost: null };
-  return null;
-}
+const LABEL: Record<string, { id: string; kind: "five-hour" | "weekly" | "custom"; label: string; owner: string }> = {
+  "5h": { id: "five-hour", kind: "five-hour", label: "Five-hour", owner: "Five-hour · owner" },
+  "7d": { id: "weekly", kind: "weekly", label: "Weekly", owner: "Weekly · owner" },
+  plan: { id: "plan", kind: "custom", label: "Plan usage", owner: "Plan · owner" },
+};
+const RANK: Record<string, number> = { "5h": 0, "7d": 1, plan: 2 };
 
 /**
- * The owner's account is used up: ONE full row "<window> · owner" counts down to the owner's reset (the app draws "5h owner").
- * Which window: the route does not say, so the time left decides (up to 5h: the five-hour one, else the weekly one; Cursor: the plan).
- * It replaces that window when the provider has it and is added when not; the member's other windows stay as they are.
+ * One row per window, as the route says it. A window whose owner account is used up is ONE full row "<window> · owner"
+ * (100%, counting down to the owner's reset; the app draws "5h owner" / "7d owner"); the others keep their real value.
+ * Nothing is inferred: the route marks the window itself.
  */
-function ownerRow(provider: string, ownerResetsAt: string, nowMs: number): UsageWindow {
-  if (provider === "cursor") {
-    return { kind: "custom", id: "plan-owner", label: "Plan · owner", usedPercent: 100, resetsAt: ownerResetsAt, model: null, cost: null };
+function row(w: RouteWindow): UsageWindow | null {
+  const spec = LABEL[w.window];
+  if (!spec) return null;
+  if (w.owner_exhausted) {
+    return { kind: "custom", id: `${spec.id}-owner`, label: spec.owner, usedPercent: 100, resetsAt: w.owner_resets_at ?? w.resets_at, model: null, cost: null };
   }
-  const left = Date.parse(ownerResetsAt) - nowMs;
-  if (left <= FIVE_HOURS_MS + MARGIN_MS) {
-    return { kind: "custom", id: "five-hour-owner", label: "Five-hour · owner", usedPercent: 100, resetsAt: ownerResetsAt, model: null, cost: null };
-  }
-  return { kind: "custom", id: "weekly-owner", label: "Weekly · owner", usedPercent: 100, resetsAt: ownerResetsAt, model: null, cost: null };
+  if (w.used_percent === null) return null; // Cursor with no reading: no bar, nothing invented.
+  return { kind: spec.kind, id: spec.id, label: spec.label, usedPercent: w.used_percent, resetsAt: w.resets_at, model: null, cost: null };
 }
 
-const WINDOW_OF_OWNER: Record<string, string> = { "five-hour-owner": "five-hour", "weekly-owner": "weekly", "plan-owner": "plan" };
-const RANK: Record<string, number> = { "five-hour": 0, "five-hour-owner": 0, weekly: 1, "weekly-owner": 1, plan: 2, "plan-owner": 2 };
-
-export function windowsOf(provider: RouteProvider, nowMs: number): UsageWindow[] {
-  let rows = provider.windows.flatMap((w) => {
-    const row = plain(provider.provider, w);
-    return row ? [row] : [];
-  });
-  const exhausted = provider.windows.find((w) => w.owner_exhausted && w.owner_resets_at);
-  if (exhausted?.owner_resets_at) {
-    const owner = ownerRow(provider.provider, exhausted.owner_resets_at, nowMs);
-    rows = rows.filter((r) => r.id !== WINDOW_OF_OWNER[owner.id]);
-    rows.push(owner);
-  }
-  return rows.sort((a, b) => (RANK[a.id] ?? 9) - (RANK[b.id] ?? 9));
+export function windowsOf(provider: RouteProvider): UsageWindow[] {
+  return provider.windows
+    .filter((w) => w.window in LABEL)
+    .sort((a, b) => RANK[a.window]! - RANK[b.window]!)
+    .flatMap((w) => {
+      const r = row(w);
+      return r ? [r] : [];
+    });
 }
 
 export type Measurement = {
@@ -123,7 +111,7 @@ export function okMeasurement(body: RouteBody, route: string, nowMs: number): Me
   const provider = body.providers.find((p) => p.provider === route);
   if (!provider) return null;
   const observed = body.observed_at ? Date.parse(body.observed_at) : nowMs;
-  return { accountKey: null, observedAt: observed, usage: { status: "ok", ...NONE, windows: windowsOf(provider, nowMs), credits: null } };
+  return { accountKey: null, observedAt: observed, usage: { status: "ok", ...NONE, windows: windowsOf(provider), credits: null } };
 }
 export const unauthenticated = (observedAt: number | null): Measurement => ({ accountKey: null, observedAt, usage: { status: "unauthenticated", ...NONE } });
 export const failed = (message: string, observedAt: number | null): Measurement => ({ accountKey: null, observedAt, usage: { status: "error", ...NONE, message } });

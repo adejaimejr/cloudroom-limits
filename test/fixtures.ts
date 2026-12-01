@@ -27,18 +27,33 @@ export const overage = {
   ...normal,
   providers: [{ provider: "claude", source: "shared", windows: [win("5h", 143.5, "2026-12-01T14:10:00Z")] }],
 };
-/** Case 3: the owner's account is used up: back in 1h52m, on every window of the provider. */
+/** Case 3: the owner's 5h window is used up (back in 1h52m); the route marks THAT window only, the weekly keeps its real value. */
 const OWNER = "2026-12-01T13:52:00Z";
 export const ownerExhausted = {
   ...normal,
   providers: [
-    { provider: "claude", source: "shared", windows: [win("5h", 20, "2026-12-01T14:10:00Z", OWNER), win("7d", 41, "2026-12-07T16:00:00Z", OWNER)] },
+    { provider: "claude", source: "shared", windows: [win("5h", 20, "2026-12-01T14:10:00Z", OWNER), win("7d", 41, "2026-12-07T16:00:00Z")] },
     normal.providers[1],
   ],
 };
+/** The owner's weekly is used up (days away); the 5h is fine. */
 export const ownerWeekly = {
   ...normal,
-  providers: [{ provider: "claude", source: "shared", windows: [win("5h", 20, null, "2026-12-04T09:00:00Z"), win("7d", 41, "2026-12-07T16:00:00Z", "2026-12-04T09:00:00Z")] }],
+  providers: [{ provider: "claude", source: "shared", windows: [win("5h", 20, "2026-12-01T14:10:00Z"), win("7d", 41, "2026-12-07T16:00:00Z", "2026-12-04T09:00:00Z")] }],
+};
+/** The owner's window is used up and the member has no slice in it: the route adds the window on its own (100, reset = owner's). */
+export const ownerNoSlice = {
+  ...normal,
+  providers: [{ provider: "codex", source: "shared", windows: [win("7d", 25, "2026-12-07T03:00:00Z"), win("5h", 100, "2026-12-01T13:00:00Z", "2026-12-01T13:00:00Z")] }],
+};
+/** Both windows of the owner used up. */
+export const ownerBoth = {
+  ...normal,
+  providers: [{ provider: "claude", source: "shared", windows: [win("5h", 20, "2026-12-01T14:10:00Z", OWNER), win("7d", 41, "2026-12-07T16:00:00Z", "2026-12-04T09:00:00Z")] }],
+};
+export const cursorOwner = {
+  ...normal,
+  providers: [{ provider: "cursor", source: "shared", windows: [win("plan", 100, "2026-12-20T00:00:00Z", "2026-12-20T00:00:00Z")] }],
 };
 export const cursorOk = {
   ...normal,

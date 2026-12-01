@@ -6,7 +6,7 @@ import {
 
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 export type ClientOptions = {
-  /** The raw Access code setting (or undefined). Read at every use so a changed setting counts at once. */
+  /** The raw Access code setting (or undefined). Read only when a request is about to be sent. */
   getCode: () => Promise<unknown>;
   fetch?: Fetch;
   now?: () => number;
@@ -20,16 +20,16 @@ type Loaded =
 
 const FRESH_MS = 20_000; // The three resources of one card refresh share one request.
 const MIN_GAP_MS = 5_000; // A manual refresh still does not ask more often than this.
-const RETRY_LIST_MS = 60_000; // After a failed first look, `list` does not touch the network again for this long.
 const MAX_BYTES = 64 * 1024;
-const PLACEHOLDER: Resource = { id: "claude-code", providerId: "claude-code" };
 
 export function createClient(options: ClientOptions) {
   const doFetch: Fetch = options.fetch ?? ((url, init) => fetch(url, init));
   const now = options.now ?? Date.now;
   const timeoutMs = options.timeoutMs ?? 8000;
+  // Memory only, never on disk. `reset()` drops all of it; an answer that was asked for before a reset is thrown away.
+  let generation = 0;
   let last: { body: RouteBody; at: number } | null = null;
-  let lastTry = -Infinity;
+  let inventory: Resource[] = [];
   let inflight: Promise<Loaded> | null = null;
   const observed = new Map<string, number>();
 
@@ -66,28 +66,50 @@ export function createClient(options: ClientOptions) {
     return body ? { kind: "ok", body } : { kind: "error", message: "Unexpected answer from the server" };
   }
 
+  /**
+   * ONE request to the route serves every resource of the same refresh (answers are shared for 20 s).
+   * The route calls no provider: it reads the local database of the owner's server, so this is not a collection of the other resources.
+   */
   async function load(refresh: boolean): Promise<Loaded> {
     const t = now();
     if (last && t - last.at < (refresh ? MIN_GAP_MS : FRESH_MS)) return { kind: "ok", body: last.body };
     if (inflight) return inflight;
-    lastTry = t;
-    inflight = request()
-      .then((result) => {
-        if (result.kind === "ok") last = { body: result.body, at: now() };
-        else if (result.kind === "unauthenticated") last = null; // A refused or missing code: the old list is not trusted any more.
+    const mine = generation;
+    const pending: Promise<Loaded> = request()
+      .then((result): Loaded => {
+        if (mine !== generation) return { kind: "error", message: "Settings changed, try again" };
+        if (result.kind === "ok") {
+          last = { body: result.body, at: now() };
+          inventory = resourcesOf(result.body);
+        } else if (result.kind === "unauthenticated") {
+          last = null; // A refused or missing code: the old list is not trusted any more.
+          inventory = [];
+        }
         return result;
       })
       .finally(() => {
-        inflight = null;
+        if (inflight === pending) inflight = null;
       });
-    return inflight;
+    inflight = pending;
+    return pending;
   }
 
   return {
-    /** Cheap: from what the last answer said. The network is touched only when there is no answer yet and a code is set. */
+    /** Memory only: never touches the network. Empty until the first background refresh has finished. */
     async listResources(): Promise<Resource[]> {
-      if (!last && now() - lastTry >= RETRY_LIST_MS && parseAccessCode(await options.getCode()).ok) await load(false);
-      return last ? resourcesOf(last.body) : [PLACEHOLDER];
+      return [...inventory];
+    },
+    /** Background refresh of the inventory (and of the shared answer). Never throws. */
+    async refreshInventory(): Promise<void> {
+      await load(false).catch(() => undefined);
+    },
+    /** The Access code changed or was removed: forget everything learned with the old one, at once. */
+    reset(): void {
+      generation += 1;
+      last = null;
+      inventory = [];
+      inflight = null;
+      observed.clear();
     },
     /** Usage of exactly one resource. A resource the route no longer lists fails (the app relists). */
     async getResource(resourceId: string, refresh: boolean): Promise<Measurement> {

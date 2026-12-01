@@ -7,6 +7,11 @@ import { CODE, json, normal, ownerExhausted } from "./fixtures.ts";
 const LIST = "provider-usage.v1.listResources";
 const GET = "provider-usage.v1.getResource";
 
+const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
+async function settle() {
+  for (let i = 0; i < 20; i++) await tick();
+}
+
 function stubFetch(answers: Response[]) {
   const original = globalThis.fetch;
   const urls: string[] = [];
@@ -22,6 +27,10 @@ test("through the SDK harness: list and get over the RPC, with the secret settin
   try {
     const { bb, harness } = createFakePluginHost({ pluginId: "cloudroom-limits", settings: { accessCode: CODE } });
     await plugin(bb);
+    assert.deepEqual(((await harness.behavior.callRpc(LIST, {})) as { resources: unknown[] }).resources, []); // Nothing yet: list is memory only.
+    assert.equal(net.urls.length, 0);
+    const service = harness.behavior.runService("refresh-inventory"); // The background refresh the host starts after the factory.
+    await settle();
     const list = (await harness.behavior.callRpc(LIST, {})) as { label: string; resources: Array<Record<string, unknown>> };
     assert.equal(list.label, "cloudroom limits");
     assert.deepEqual(list.resources.map((r) => [r.id, r.providerId, r.accountKey, r.scope]), [
@@ -31,7 +40,9 @@ test("through the SDK harness: list and get over the RPC, with the secret settin
     const got = (await harness.behavior.callRpc(GET, { resourceId: "claude-code", refresh: false })) as { usage: { status: string; windows: Array<{ label: string }> } };
     assert.equal(got.usage.status, "ok");
     assert.equal(got.usage.windows[0]!.label, "Five-hour · owner");
-    assert.deepEqual(net.urls, ["https://plane.example.test/api/member/limits"]);
+    assert.deepEqual(net.urls, ["https://plane.example.test/api/member/limits"]); // The background refresh served the read too.
+    service.controller.abort(); // Unload: the loop ends and leaves no timer behind.
+    await service.done;
   } finally {
     net.restore();
   }
@@ -55,4 +66,31 @@ test("the settings form refuses a bad code", async () => {
   await plugin(bb);
   await assert.rejects(harness.behavior.setSettings({ accessCode: "http://x#nope" }));
   await harness.behavior.setSettings({ accessCode: CODE });
+});
+
+test("changing or removing the Access code drops the memory at once and refreshes with the new one", async () => {
+  const net = stubFetch([json(200, normal)]);
+  try {
+    const { bb, harness } = createFakePluginHost({ pluginId: "cloudroom-limits", settings: { accessCode: CODE } });
+    await plugin(bb);
+    const service = harness.behavior.runService("refresh-inventory");
+    await settle();
+    assert.equal(((await harness.behavior.callRpc(LIST, {})) as { resources: unknown[] }).resources.length, 2);
+    await harness.behavior.setSettings({ accessCode: null });
+    await settle();
+    assert.deepEqual(((await harness.behavior.callRpc(LIST, {})) as { resources: unknown[] }).resources, []);
+    const got = (await harness.behavior.callRpc(GET, { resourceId: "claude-code", refresh: false })) as { observedAt: unknown; usage: { status: string } };
+    assert.equal(got.usage.status, "unauthenticated");
+    assert.equal(got.observedAt, null);
+    const before = net.urls.length;
+    await harness.behavior.setSettings({ accessCode: CODE.replace("plane.example.test", "other.example.test") });
+    await settle();
+    assert.equal(net.urls.length, before + 1);
+    assert.equal(net.urls.at(-1), "https://other.example.test/api/member/limits");
+    assert.equal(((await harness.behavior.callRpc(LIST, {})) as { resources: unknown[] }).resources.length, 2);
+    service.controller.abort();
+    await service.done;
+  } finally {
+    net.restore();
+  }
 });

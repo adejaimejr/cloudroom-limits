@@ -38,14 +38,20 @@ This removes the plugin and its stored Access code.
 
 ## Privacy
 
-- The plugin talks **only** to the server in your Access code, with one request, `GET <server>/api/member/limits`, sent with your key.
+- The plugin talks **only** to the server in your Access code, with `GET <server>/api/member/limits`, sent with your key (one request per update, a refresh in the background every 5 minutes).
 - The server answers only about **your own** usage: percent used and reset time per window. It never sends e-mails, other people's usage or the owner's tokens.
 - The Access code is stored as a secret setting of this plugin, never logged, never shown in an error. No analytics, no other network calls.
 - If the key is wrong or was replaced, the card says to sign in; ask the owner for a new code.
 
 ## How it works
 
-The plugin registers a `provider-usage.v1` source. The inventory comes from the last answer of the server (no network on listing, one request the very first time). Each read asks the server once and shares the answer between providers for 20 seconds. Timeout 8 seconds, no redirects, only `fetch`: nothing depends on the operating system.
+The plugin registers a `provider-usage.v1` source.
+
+- **Listing never uses the network.** The list of providers (only provider ids, nothing secret) is kept in memory and filled by a background refresh that the plugin starts itself: when it loads, every 5 minutes, and when the Access code changes. Until the first refresh ends, the list is empty.
+- **One request serves one update.** A read asks the server once and shares the answer between Claude, Codex and Cursor for 20 seconds. The route does **not** call any provider: it reads the local usage database of the owner's own server. So one request for all providers is not a collection of other resources, and it is cheaper than one request per provider.
+- **Changing or removing the Access code** drops everything kept in memory (list and readings) at once. The plugin does not keep the old code to compare.
+- Timeout 8 seconds, no redirects, nothing written to disk, only `fetch`: nothing depends on the operating system.
+- When the owner's own account is used up in a window, that window shows one full row ("5h owner" or "7d owner") that counts down to when it comes back. The server says which window; the plugin does not guess.
 
 ## Development
 
